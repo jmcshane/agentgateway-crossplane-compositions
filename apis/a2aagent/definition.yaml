@@ -1,0 +1,94 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: a2aagents.agw.platform.example.com
+spec:
+  scope: Namespaced
+  group: agw.platform.example.com
+  names:
+    kind: A2AAgent
+    plural: a2aagents
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      additionalPrinterColumns:
+        - name: PORT
+          type: integer
+          jsonPath: .spec.port
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: >-
+            An A2A agent in an ambient namespace served by an agentgateway
+            waypoint. Only the listed mesh identities may call it, optionally
+            only on behalf of a user whose JWT passes a check.
+          properties:
+            spec:
+              type: object
+              required: [selector, port, callers]
+              properties:
+                selector:
+                  type: object
+                  description: Pod labels of the agent.
+                  additionalProperties:
+                    type: string
+                port:
+                  type: integer
+                  description: Service port callers use.
+                targetPort:
+                  type: integer
+                  description: Container port. Defaults to port.
+                trustDomain:
+                  type: string
+                  description: >-
+                    Optional. When set, every caller check also requires this
+                    SPIFFE trust domain.
+                callers:
+                  type: array
+                  minItems: 1
+                  description: >-
+                    Workload identities allowed to call this agent. Every
+                    other caller is denied.
+                  items:
+                    type: object
+                    required: [serviceAccount]
+                    properties:
+                      serviceAccount:
+                        type: string
+                      namespace:
+                        type: string
+                        description: Defaults to this resource's namespace.
+                allowAgentCardDiscovery:
+                  type: boolean
+                  default: true
+                  description: >-
+                    Let any mesh caller GET /.well-known/agent-card.json (and
+                    the older agent.json) without being in callers.
+                userContext:
+                  type: object
+                  description: >-
+                    Also require an end-user JWT on each call. Each caller
+                    check is ANDed with "require".
+                  required: [issuer, jwksUrl]
+                  properties:
+                    issuer:
+                      type: string
+                    audiences:
+                      type: array
+                      items:
+                        type: string
+                    jwksUrl:
+                      type: string
+                    mode:
+                      type: string
+                      enum: [Strict, Optional, Permissive]
+                      default: Strict
+                      description: >-
+                        Strict rejects requests without a token, including
+                        agent-card discovery. Use Optional to allow tokenless
+                        discovery; calls still need a token to pass "require".
+                    require:
+                      type: string
+                      default: "true"
+                      description: CEL over the token, for example 'jwt.scope.contains("research")'.

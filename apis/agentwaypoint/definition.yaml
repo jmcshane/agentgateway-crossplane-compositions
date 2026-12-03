@@ -1,0 +1,51 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: agentwaypoints.agw.platform.example.com
+spec:
+  # Cluster scope: this resource creates a Namespace and a Gateway inside it.
+  scope: Cluster
+  group: agw.platform.example.com
+  names:
+    kind: AgentWaypoint
+    plural: agentwaypoints
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      additionalPrinterColumns:
+        - name: NAMESPACE
+          type: string
+          jsonPath: .spec.namespace
+        - name: WAYPOINT
+          type: string
+          jsonPath: .spec.waypointName
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: >-
+            Platform-owned. An Istio ambient namespace whose service traffic
+            goes through an Enterprise Agentgateway waypoint.
+          properties:
+            spec:
+              type: object
+              required: [namespace]
+              properties:
+                namespace:
+                  type: string
+                  description: Namespace to enrol in ambient and point at the waypoint.
+                waypointName:
+                  type: string
+                  default: waypoint
+                manageNamespace:
+                  type: boolean
+                  default: true
+                  description: >-
+                    Create the Namespace with the ambient and use-waypoint
+                    labels. Set false for a namespace that already exists, and
+                    apply the labels yourself.
+                namespaceLabels:
+                  type: object
+                  description: Extra labels for the managed Namespace.
+                  additionalProperties:
+                    type: string

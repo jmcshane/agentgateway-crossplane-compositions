@@ -1,0 +1,16 @@
+# Only planner-agent (and triage-agent from the support namespace) may call
+# research-agent. Any mesh workload may read its agent card.
+apiVersion: agw.platform.example.com/v1alpha1
+kind: A2AAgent
+metadata:
+  name: research-agent
+  namespace: agents
+spec:
+  selector:
+    app: research-agent
+  port: 9090
+  callers:
+    - serviceAccount: planner-agent
+    - serviceAccount: triage-agent
+      namespace: support
+  allowAgentCardDiscovery: true

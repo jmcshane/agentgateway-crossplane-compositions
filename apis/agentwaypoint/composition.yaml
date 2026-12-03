@@ -1,0 +1,61 @@
+# AgentWaypoint composes:
+#   Namespace   istio.io/dataplane-mode: ambient, istio.io/use-waypoint: <waypoint>
+#   Gateway     class enterprise-agentgateway-waypoint, HBONE listener on 15008
+# Source: agentgateway-enterprise e2e fixtures
+#   ent-controller/test/e2e/features/agentgateway/waypoint/testdata/common/
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: agentwaypoint
+spec:
+  compositeTypeRef:
+    apiVersion: agw.platform.example.com/v1alpha1
+    kind: AgentWaypoint
+  mode: Pipeline
+  pipeline:
+    - step: render
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $spec := $xr.spec }}
+            {{- $ns := $spec.namespace }}
+            {{- $wp := $spec.waypointName | default "waypoint" }}
+            {{- if or (not (hasKey $spec "manageNamespace")) $spec.manageNamespace }}
+            ---
+            apiVersion: v1
+            kind: Namespace
+            metadata:
+              name: {{ $ns }}
+              labels:
+                {{- with $spec.namespaceLabels }}
+                {{- toYaml . | nindent 4 }}
+                {{- end }}
+                istio.io/dataplane-mode: ambient
+                istio.io/use-waypoint: {{ $wp }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: namespace
+                gotemplating.fn.crossplane.io/ready: "True"
+            {{- end }}
+            ---
+            apiVersion: gateway.networking.k8s.io/v1
+            kind: Gateway
+            metadata:
+              name: {{ $wp }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: waypoint
+                gotemplating.fn.crossplane.io/ready: "True"
+            spec:
+              # The waypoint class turns on Istio integration and inherits the
+              # mesh trust domain; no EnterpriseAgentgatewayParameters needed.
+              gatewayClassName: enterprise-agentgateway-waypoint
+              listeners:
+                - name: proxy
+                  port: 15008
+                  protocol: HBONE

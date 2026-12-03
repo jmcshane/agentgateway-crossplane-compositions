@@ -1,0 +1,9 @@
+# Platform team: create the ambient "agents" namespace with an agentgateway
+# waypoint. Cluster-scoped, so no metadata.namespace.
+apiVersion: agw.platform.example.com/v1alpha1
+kind: AgentWaypoint
+metadata:
+  name: agents
+spec:
+  namespace: agents
+  waypointName: waypoint

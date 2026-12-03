@@ -1,0 +1,21 @@
+# Apply instead of examples/a2aagent.yaml, not with it (it creates a second
+# Service for the same pods). Each call must also carry an end-user JWT
+# with the "research" scope. mode Optional keeps agent-card discovery tokenless.
+# Replace the issuer and JWKS URL with your identity provider's values.
+apiVersion: agw.platform.example.com/v1alpha1
+kind: A2AAgent
+metadata:
+  name: research-agent-obo
+  namespace: agents
+spec:
+  selector:
+    app: research-agent
+  port: 9090
+  trustDomain: cluster.local
+  callers:
+    - serviceAccount: planner-agent
+  userContext:
+    issuer: https://idp.example.com/realms/agents
+    jwksUrl: https://idp.example.com/realms/agents/protocol/openid-connect/certs
+    mode: Optional
+    require: 'jwt.scope.contains("research")'
