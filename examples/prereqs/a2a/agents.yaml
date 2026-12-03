@@ -1,0 +1,74 @@
+# Two stand-in agents for the A2AAgent example, in the ambient namespace that
+# examples/agentwaypoint.yaml creates. Kept in a subdirectory so
+# "kubectl apply -f examples/prereqs/" skips it. research-agent runs the agentgateway A2A
+# test server; planner-agent is a client pod with its own service account.
+# Apply after the AgentWaypoint is ready.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: research-agent
+  namespace: agents
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: research-agent
+  namespace: agents
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: research-agent
+  template:
+    metadata:
+      labels:
+        app: research-agent
+    spec:
+      serviceAccountName: research-agent
+      containers:
+        - name: agent
+          image: ghcr.io/agentgateway/test-a2a-server:0.0.3
+          ports:
+            - containerPort: 9090
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: planner-agent
+  namespace: agents
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rogue-agent
+  namespace: agents
+---
+# Allowed caller
+apiVersion: v1
+kind: Pod
+metadata:
+  name: planner-agent
+  namespace: agents
+  labels:
+    app: planner-agent
+spec:
+  serviceAccountName: planner-agent
+  containers:
+    - name: curl
+      image: curlimages/curl:8.11.1
+      command: ["sleep", "infinity"]
+---
+# Same namespace, different identity: must be denied
+apiVersion: v1
+kind: Pod
+metadata:
+  name: rogue-agent
+  namespace: agents
+  labels:
+    app: rogue-agent
+spec:
+  serviceAccountName: rogue-agent
+  containers:
+    - name: curl
+      image: curlimages/curl:8.11.1
+      command: ["sleep", "infinity"]

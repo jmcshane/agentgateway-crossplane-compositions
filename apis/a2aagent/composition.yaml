@@ -1,0 +1,96 @@
+# A2AAgent composes:
+#   Service                        appProtocol agentgateway.dev/a2a, so the waypoint
+#                                  parses A2A JSON-RPC and agent-card requests
+#   EnterpriseAgentgatewayPolicy   targets the Service; authorization on the caller's
+#                                  mesh identity (source.identity.*), optional user JWT
+# Sources: agentgateway controller/pkg/syncer/README.md (A2A appProtocol),
+#   agentgateway-enterprise waypoint e2e fixture policy-authz-service-target.yaml
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: a2aagent
+spec:
+  compositeTypeRef:
+    apiVersion: agw.platform.example.com/v1alpha1
+    kind: A2AAgent
+  mode: Pipeline
+  pipeline:
+    - step: render
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $spec := $xr.spec }}
+            {{- $name := $xr.metadata.name }}
+            {{- $ns := $xr.metadata.namespace }}
+            {{- $user := $spec.userContext }}
+            {{- $require := "" }}
+            {{- if $user }}{{ $require = $user.require | default "true" }}{{ end }}
+            ---
+            apiVersion: v1
+            kind: Service
+            metadata:
+              name: {{ $name }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: service
+                gotemplating.fn.crossplane.io/ready: "True"
+            spec:
+              selector:
+                {{- toYaml $spec.selector | nindent 4 }}
+              ports:
+                - name: a2a
+                  protocol: TCP
+                  port: {{ $spec.port }}
+                  targetPort: {{ $spec.targetPort | default $spec.port }}
+                  appProtocol: agentgateway.dev/a2a
+            ---
+            apiVersion: enterpriseagentgateway.solo.io/v1alpha1
+            kind: EnterpriseAgentgatewayPolicy
+            metadata:
+              name: {{ $name }}-a2a-authz
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: authz-policy
+                gotemplating.fn.crossplane.io/ready: "True"
+            spec:
+              targetRefs:
+                - group: ""
+                  kind: Service
+                  name: {{ $name }}
+              traffic:
+                {{- if $user }}
+                jwtAuthentication:
+                  mode: {{ $user.mode | default "Strict" }}
+                  providers:
+                    - issuer: {{ $user.issuer | quote }}
+                      {{- with $user.audiences }}
+                      audiences:
+                        {{- toYaml . | nindent 12 }}
+                      {{- end }}
+                      jwks:
+                        remote:
+                          url: {{ $user.jwksUrl | quote }}
+                {{- end }}
+                authorization:
+                  action: Allow
+                  policy:
+                    matchExpressions:
+                      {{- range $spec.callers }}
+                      {{- $id := printf "source.identity.namespace == %q && source.identity.serviceAccount == %q" (.namespace | default $ns) .serviceAccount }}
+                      {{- if $spec.trustDomain }}
+                      {{- $id = printf "source.identity.trustDomain == %q && %s" $spec.trustDomain $id }}
+                      {{- end }}
+                      {{- if $require }}
+                      {{- $id = printf "(%s) && (%s)" $id $require }}
+                      {{- end }}
+                      - {{ $id | toJson }}
+                      {{- end }}
+                      {{- if or (not (hasKey $spec "allowAgentCardDiscovery")) $spec.allowAgentCardDiscovery }}
+                      - {{ `has(source.identity.serviceAccount) && request.method == "GET" && (request.path.endsWith("/.well-known/agent-card.json") || request.path.endsWith("/.well-known/agent.json"))` | toJson }}
+                      {{- end }}
