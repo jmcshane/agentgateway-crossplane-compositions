@@ -1,0 +1,129 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: ratelimitedmcpservers.agw.platform.example.com
+spec:
+  scope: Namespaced
+  group: agw.platform.example.com
+  names:
+    kind: RateLimitedMCPServer
+    plural: ratelimitedmcpservers
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      additionalPrinterColumns:
+        - name: PATH
+          type: string
+          jsonPath: .spec.path
+        - name: SUBJECT-HEADER
+          type: string
+          jsonPath: .spec.subject.header
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: >-
+            Expose an MCP server through agentgateway with a global rate limit
+            keyed on a subject taken from a request header, plus optional
+            per-tool limits.
+          properties:
+            spec:
+              type: object
+              required: [target, subject, limit]
+              properties:
+                gateway:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                      default: agentgateway-proxy
+                    namespace:
+                      type: string
+                      default: agentgateway-system
+                path:
+                  type: string
+                  default: /mcp
+                  pattern: "^/"
+                target:
+                  type: object
+                  description: Set exactly one of inCluster or remote.
+                  x-kubernetes-validations:
+                    - rule: "has(self.inCluster) != has(self.remote)"
+                      message: Set exactly one of inCluster or remote.
+                  properties:
+                    inCluster:
+                      type: object
+                      description: >-
+                        Select MCP Services by label. The Service port needs
+                        appProtocol agentgateway.dev/mcp.
+                      required: [serviceLabels]
+                      properties:
+                        namespace:
+                          type: string
+                          description: Namespace of the Services. Defaults to this resource's namespace.
+                        serviceLabels:
+                          type: object
+                          additionalProperties:
+                            type: string
+                    remote:
+                      type: object
+                      required: [host]
+                      properties:
+                        host:
+                          type: string
+                        port:
+                          type: integer
+                          default: 443
+                        path:
+                          type: string
+                        protocol:
+                          type: string
+                          enum: [StreamableHTTP, SSE]
+                          default: StreamableHTTP
+                        tls:
+                          type: boolean
+                          default: true
+                subject:
+                  type: object
+                  description: Where the rate-limit subject comes from.
+                  required: [header]
+                  properties:
+                    header:
+                      type: string
+                      description: Request header that identifies the caller, for example x-client-id.
+                    fallback:
+                      type: string
+                      default: anonymous
+                      description: Subject used when the header is missing. All such callers share one counter.
+                    forwardAs:
+                      type: string
+                      description: >-
+                        Optional. Set this header on the upstream request to
+                        the resolved subject, so the MCP server sees the same
+                        identity the limit counted.
+                limit:
+                  type: object
+                  description: Limit for each distinct subject, counted over all MCP requests.
+                  required: [requestsPerUnit, unit]
+                  properties:
+                    requestsPerUnit:
+                      type: integer
+                      minimum: 1
+                    unit:
+                      type: string
+                      enum: [SECOND, MINUTE, HOUR, DAY]
+                toolLimits:
+                  type: array
+                  description: Optional limits on tools/call for named tools, shared by all callers.
+                  items:
+                    type: object
+                    required: [tool, requestsPerUnit, unit]
+                    properties:
+                      tool:
+                        type: string
+                      requestsPerUnit:
+                        type: integer
+                        minimum: 1
+                      unit:
+                        type: string
+                        enum: [SECOND, MINUTE, HOUR, DAY]

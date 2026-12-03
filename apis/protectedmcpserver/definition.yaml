@@ -1,0 +1,123 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: protectedmcpservers.agw.platform.example.com
+spec:
+  scope: Namespaced
+  group: agw.platform.example.com
+  names:
+    kind: ProtectedMCPServer
+    plural: protectedmcpservers
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      additionalPrinterColumns:
+        - name: PATH
+          type: string
+          jsonPath: .spec.path
+        - name: ISSUER
+          type: string
+          jsonPath: .spec.auth.issuer
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: >-
+            Expose an MCP server through agentgateway with MCP-aware JWT
+            authentication and per-tool authorization. Callers only see the
+            tools their token allows in tools/list.
+          properties:
+            spec:
+              type: object
+              required: [target, auth]
+              properties:
+                gateway:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                      default: agentgateway-proxy
+                    namespace:
+                      type: string
+                      default: agentgateway-system
+                path:
+                  type: string
+                  default: /mcp
+                  pattern: "^/"
+                target:
+                  type: object
+                  x-kubernetes-validations:
+                    - rule: "has(self.inCluster) != has(self.remote)"
+                      message: Set exactly one of inCluster or remote.
+                  properties:
+                    inCluster:
+                      type: object
+                      required: [serviceLabels]
+                      properties:
+                        namespace:
+                          type: string
+                        serviceLabels:
+                          type: object
+                          additionalProperties:
+                            type: string
+                    remote:
+                      type: object
+                      required: [host]
+                      properties:
+                        host:
+                          type: string
+                        port:
+                          type: integer
+                          default: 443
+                        path:
+                          type: string
+                        protocol:
+                          type: string
+                          enum: [StreamableHTTP, SSE]
+                          default: StreamableHTTP
+                        tls:
+                          type: boolean
+                          default: true
+                auth:
+                  type: object
+                  required: [issuer, jwksUrl]
+                  properties:
+                    issuer:
+                      type: string
+                    audiences:
+                      type: array
+                      items:
+                        type: string
+                    jwksUrl:
+                      type: string
+                      description: HTTPS URL of the identity provider's JWKS.
+                    mode:
+                      type: string
+                      enum: [Strict, Optional, Permissive]
+                      default: Strict
+                    provider:
+                      type: string
+                      enum: [Auth0, Authentik, Descope, Entra, Keycloak, Okta]
+                      description: Optional IdP hint for MCP OAuth discovery.
+                    resourceMetadata:
+                      type: object
+                      description: Optional OAuth protected-resource metadata, passed through unchanged.
+                      x-kubernetes-preserve-unknown-fields: true
+                toolAccess:
+                  type: array
+                  description: >-
+                    Grants. Each grant admits callers whose token matches
+                    "when" to the listed tools (all tools when "tools" is
+                    empty). Grants are OR'd. No grants means every
+                    authenticated caller sees every tool.
+                  items:
+                    type: object
+                    required: [when]
+                    properties:
+                      when:
+                        type: string
+                        description: CEL over the token, for example 'jwt.org == "solo.io"'.
+                      tools:
+                        type: array
+                        items:
+                          type: string

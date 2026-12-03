@@ -1,0 +1,139 @@
+# ProtectedMCPServer composes:
+#   EnterpriseAgentgatewayBackend  MCP target
+#   HTTPRoute                      path on the gateway -> MCP backend
+#   EnterpriseAgentgatewayPolicy   backend.mcp.authentication + backend.mcp.authorization,
+#                                  attached to the Backend so the rules can see mcp.tool.name
+# Source labs: labs/mcp/in-cluster-mcp.md (Limit tool access),
+#              labs/mcp/mcp-eager-auth-okta.md (backend.mcp.authentication)
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: protectedmcpserver
+spec:
+  compositeTypeRef:
+    apiVersion: agw.platform.example.com/v1alpha1
+    kind: ProtectedMCPServer
+  mode: Pipeline
+  pipeline:
+    - step: render
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $spec := $xr.spec }}
+            {{- $name := $xr.metadata.name }}
+            {{- $ns := $xr.metadata.namespace }}
+            {{- $gw := $spec.gateway | default dict }}
+            {{- $t := $spec.target }}
+            {{- $auth := $spec.auth }}
+            ---
+            apiVersion: enterpriseagentgateway.solo.io/v1alpha1
+            kind: EnterpriseAgentgatewayBackend
+            metadata:
+              name: {{ $name }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: backend
+                gotemplating.fn.crossplane.io/ready: "True"
+            spec:
+              mcp:
+                targets:
+                  - name: {{ $name }}
+                    {{- if $t.inCluster }}
+                    selector:
+                      namespaces:
+                        matchLabels:
+                          kubernetes.io/metadata.name: {{ $t.inCluster.namespace | default $ns }}
+                      services:
+                        matchLabels:
+                          {{- toYaml $t.inCluster.serviceLabels | nindent 26 }}
+                    {{- else }}
+                    {{- $r := $t.remote }}
+                    static:
+                      host: {{ $r.host | quote }}
+                      port: {{ $r.port | default 443 }}
+                      {{- with $r.path }}
+                      path: {{ . | quote }}
+                      {{- end }}
+                      protocol: {{ $r.protocol | default "StreamableHTTP" }}
+                      {{- if or (not (hasKey $r "tls")) $r.tls }}
+                      policies:
+                        tls: {}
+                      {{- end }}
+                    {{- end }}
+            ---
+            apiVersion: gateway.networking.k8s.io/v1
+            kind: HTTPRoute
+            metadata:
+              name: {{ $name }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: httproute
+                gotemplating.fn.crossplane.io/ready: "True"
+            spec:
+              parentRefs:
+                - name: {{ $gw.name | default "agentgateway-proxy" }}
+                  namespace: {{ $gw.namespace | default "agentgateway-system" }}
+              rules:
+                - matches:
+                    - path:
+                        type: PathPrefix
+                        value: {{ $spec.path | default "/mcp" | quote }}
+                  backendRefs:
+                    - name: {{ $name }}
+                      group: enterpriseagentgateway.solo.io
+                      kind: EnterpriseAgentgatewayBackend
+                  timeouts:
+                    request: "0s"
+            ---
+            apiVersion: enterpriseagentgateway.solo.io/v1alpha1
+            kind: EnterpriseAgentgatewayPolicy
+            metadata:
+              name: {{ $name }}-mcp-auth
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: mcp-auth-policy
+                gotemplating.fn.crossplane.io/ready: "True"
+            spec:
+              targetRefs:
+                - group: enterpriseagentgateway.solo.io
+                  kind: EnterpriseAgentgatewayBackend
+                  name: {{ $name }}
+              backend:
+                mcp:
+                  authentication:
+                    mode: {{ $auth.mode | default "Strict" }}
+                    issuer: {{ $auth.issuer | quote }}
+                    {{- with $auth.provider }}
+                    provider: {{ . }}
+                    {{- end }}
+                    {{- with $auth.audiences }}
+                    audiences:
+                      {{- toYaml . | nindent 22 }}
+                    {{- end }}
+                    jwks:
+                      url: {{ $auth.jwksUrl | quote }}
+                    {{- with $auth.resourceMetadata }}
+                    resourceMetadata:
+                      {{- toYaml . | nindent 22 }}
+                    {{- end }}
+                  {{- with $spec.toolAccess }}
+                  authorization:
+                    action: Allow
+                    policy:
+                      matchExpressions:
+                        {{- range . }}
+                        {{- if .tools }}
+                        {{- $quoted := list }}
+                        {{- range .tools }}{{ $quoted = append $quoted (quote .) }}{{ end }}
+                        - {{ printf "(%s) && mcp.tool.name in [%s]" .when (join ", " $quoted) | toJson }}
+                        {{- else }}
+                        - {{ .when | toJson }}
+                        {{- end }}
+                        {{- end }}
+                  {{- end }}

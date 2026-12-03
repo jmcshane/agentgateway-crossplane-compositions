@@ -1,0 +1,149 @@
+# GovernedLLMRoute composes:
+#   HTTPRoute                      path on the gateway -> AgentgatewayModel set
+#   AgentgatewayModel (one per entry in spec.models)
+#   RateLimitConfig                TOKEN-type descriptor keyed on a verified JWT claim
+#   EnterpriseAgentgatewayPolicy   jwtAuthentication + authorization + entRateLimit
+# Source labs: labs/security/jwt-auth-with-rbac.md,
+#              labs/rate-limiting/global-rate-limiting.md (jwt.sub token budget),
+#              labs/routing/migrate-agentgatewaybackend-to-agentgatewaymodel.md
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: governedllmroute
+spec:
+  compositeTypeRef:
+    apiVersion: agw.platform.example.com/v1alpha1
+    kind: GovernedLLMRoute
+  mode: Pipeline
+  pipeline:
+    - step: render
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $spec := $xr.spec }}
+            {{- $name := $xr.metadata.name }}
+            {{- $ns := $xr.metadata.namespace }}
+            {{- $gw := $spec.gateway | default dict }}
+            {{- $jwt := $spec.jwt }}
+            ---
+            apiVersion: gateway.networking.k8s.io/v1
+            kind: HTTPRoute
+            metadata:
+              name: {{ $name }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: httproute
+                gotemplating.fn.crossplane.io/ready: "True"
+            spec:
+              parentRefs:
+                - name: {{ $gw.name | default "agentgateway-proxy" }}
+                  namespace: {{ $gw.namespace | default "agentgateway-system" }}
+              rules:
+                - matches:
+                    - path:
+                        type: PathPrefix
+                        value: {{ $spec.path | quote }}
+                  backendRefs:
+                    # "*" selects every AgentgatewayModel whose parentRefs name this route.
+                    - group: agentgateway.dev
+                      kind: AgentgatewayModel
+                      name: "*"
+                  timeouts:
+                    request: {{ $spec.timeout | default "120s" | quote }}
+            {{- range $i, $model := ($spec.models | default (list "*")) }}
+            ---
+            apiVersion: agentgateway.dev/v1alpha1
+            kind: AgentgatewayModel
+            metadata:
+              name: {{ printf "%s-%d" $name $i }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: {{ printf "model-%d" $i }}
+                gotemplating.fn.crossplane.io/ready: "True"
+            spec:
+              parentRefs:
+                - group: gateway.networking.k8s.io
+                  kind: HTTPRoute
+                  name: {{ $name }}
+              match:
+                model: {{ $model | quote }}
+              provider: {{ $spec.provider | default "OpenAI" }}
+              policies:
+                auth:
+                  secretRef:
+                    name: {{ $spec.credentialsSecretRef.name }}
+            {{- end }}
+            {{- with $spec.tokenBudget }}
+            ---
+            apiVersion: ratelimit.solo.io/v1alpha1
+            kind: RateLimitConfig
+            metadata:
+              name: {{ $name }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: ratelimitconfig
+                gotemplating.fn.crossplane.io/ready: "True"
+            spec:
+              raw:
+                domain: {{ printf "%s-%s" $ns $name | quote }}
+                descriptors:
+                  - key: subject
+                    rateLimit:
+                      requestsPerUnit: {{ .tokensPerUnit }}
+                      unit: {{ .unit }}
+                rateLimits:
+                  - actions:
+                      - cel:
+                          expression: {{ printf "jwt.%s" (.subjectClaim | default "sub") | toJson }}
+                          key: subject
+                    type: TOKEN
+            {{- end }}
+            ---
+            apiVersion: enterpriseagentgateway.solo.io/v1alpha1
+            kind: EnterpriseAgentgatewayPolicy
+            metadata:
+              name: {{ $name }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: policy
+                gotemplating.fn.crossplane.io/ready: "True"
+            spec:
+              targetRefs:
+                - group: gateway.networking.k8s.io
+                  kind: HTTPRoute
+                  name: {{ $name }}
+              traffic:
+                jwtAuthentication:
+                  mode: Strict
+                  providers:
+                    - issuer: {{ $jwt.issuer | quote }}
+                      {{- with $jwt.audiences }}
+                      audiences:
+                        {{- toYaml . | nindent 24 }}
+                      {{- end }}
+                      jwks:
+                        {{- if $jwt.jwksInline }}
+                        inline: {{ $jwt.jwksInline | toJson }}
+                        {{- else }}
+                        remote:
+                          url: {{ $jwt.jwksUrl | quote }}
+                        {{- end }}
+                {{- with $spec.allow }}
+                authorization:
+                  action: Allow
+                  policy:
+                    matchExpressions:
+                      {{- toYaml . | nindent 22 }}
+                {{- end }}
+                {{- if $spec.tokenBudget }}
+                entRateLimit:
+                  global:
+                    rateLimitConfigRefs:
+                      - name: {{ $name }}
+                {{- end }}

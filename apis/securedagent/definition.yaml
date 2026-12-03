@@ -1,0 +1,111 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: securedagents.agw.platform.example.com
+spec:
+  scope: Namespaced
+  group: agw.platform.example.com
+  names:
+    kind: SecuredAgent
+    plural: securedagents
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      additionalPrinterColumns:
+        - name: PATH
+          type: string
+          jsonPath: .spec.path
+        - name: SERVICE
+          type: string
+          jsonPath: .spec.service.name
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: >-
+            Expose an in-cluster agent through agentgateway behind JWT
+            authentication, with optional claim-based authorization and
+            claim-to-header forwarding.
+          properties:
+            spec:
+              type: object
+              required: [path, service, jwt]
+              properties:
+                gateway:
+                  type: object
+                  description: Gateway the route attaches to.
+                  properties:
+                    name:
+                      type: string
+                      default: agentgateway-proxy
+                    namespace:
+                      type: string
+                      default: agentgateway-system
+                path:
+                  type: string
+                  description: Path prefix on the gateway, for example /agents/support.
+                  pattern: "^/"
+                stripPath:
+                  type: boolean
+                  default: false
+                  description: Rewrite the matched path prefix to / before forwarding to the agent.
+                timeout:
+                  type: string
+                  default: 120s
+                  description: Request timeout. Use 0s for long-lived streams.
+                service:
+                  type: object
+                  description: Agent Service. Must be in the same namespace as this resource.
+                  required: [name, port]
+                  properties:
+                    name:
+                      type: string
+                    port:
+                      type: integer
+                jwt:
+                  type: object
+                  required: [issuer]
+                  x-kubernetes-validations:
+                    - rule: "has(self.jwksInline) != has(self.jwksUrl)"
+                      message: Set exactly one of jwksInline or jwksUrl.
+                  properties:
+                    issuer:
+                      type: string
+                      description: Must match the token's iss claim exactly.
+                    audiences:
+                      type: array
+                      items:
+                        type: string
+                    jwksInline:
+                      type: string
+                      description: JWKS document as a JSON string.
+                    jwksUrl:
+                      type: string
+                      description: HTTPS URL the gateway fetches the JWKS from.
+                    mode:
+                      type: string
+                      enum: [Strict, Optional, Permissive]
+                      default: Strict
+                    preserveToken:
+                      type: boolean
+                      default: false
+                      description: Forward the Authorization header to the agent (for example for on-behalf-of flows).
+                allow:
+                  type: array
+                  description: >-
+                    CEL expressions over the validated token. A request passes
+                    when any expression is true, for example
+                    'jwt.team == "support"'. Empty means every valid token passes.
+                  items:
+                    type: string
+                forwardClaims:
+                  type: array
+                  description: Copy JWT claims into request headers the agent can read.
+                  items:
+                    type: object
+                    required: [claim, header]
+                    properties:
+                      claim:
+                        type: string
+                      header:
+                        type: string

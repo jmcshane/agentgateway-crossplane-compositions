@@ -1,0 +1,24 @@
+# Expose the in-cluster "everything" MCP server at /mcp/secure behind an
+# OIDC provider. Everyone in the engineering group sees echo and get-sum;
+# admins see every tool. tools/list only returns what the caller may call.
+# Replace the issuer and JWKS URL with your identity provider's values.
+apiVersion: agw.platform.example.com/v1alpha1
+kind: ProtectedMCPServer
+metadata:
+  name: everything-secure
+  namespace: team-a
+spec:
+  path: /mcp/secure
+  target:
+    inCluster:
+      serviceLabels:
+        app: mcp-server-everything
+  auth:
+    issuer: https://idp.example.com/realms/agents
+    audiences:
+      - mcp-gateway
+    jwksUrl: https://idp.example.com/realms/agents/protocol/openid-connect/certs
+  toolAccess:
+    - when: '"engineering" in jwt.groups'
+      tools: [echo, get-sum]
+    - when: 'jwt.role == "admin"'

@@ -1,0 +1,16 @@
+# Output of test/validate.sh (rendered resources, downloaded CRD schemas)
+test/.work/
+
+# Local secrets and env files
+.env
+.env.*
+*.key
+*.pem
+kubeconfig*
+
+# Editor and OS files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~

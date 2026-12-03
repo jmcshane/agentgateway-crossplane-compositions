@@ -1,0 +1,22 @@
+# Crossplane v2 composes Kubernetes resources directly, without a provider.
+# The Crossplane service account needs permission to manage each composed kind.
+# The aggregation label merges these rules into Crossplane's own ClusterRole.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: crossplane-compose-agentgateway
+  labels:
+    rbac.crossplane.io/aggregate-to-crossplane: "true"
+rules:
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["httproutes"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["agentgateway.dev"]
+    resources: ["agentgatewaymodels"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["enterpriseagentgateway.solo.io"]
+    resources: ["enterpriseagentgatewaybackends", "enterpriseagentgatewaypolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["ratelimit.solo.io"]
+    resources: ["ratelimitconfigs"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]

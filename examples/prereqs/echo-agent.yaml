@@ -1,0 +1,44 @@
+# Stand-in "agent": an HTTP echo server that returns the request it received,
+# including headers. Use it to see which JWT claims the gateway forwards.
+# Replace it with your real agent Service.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: echo-agent
+  namespace: team-a
+  labels:
+    app: echo-agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: echo-agent
+  template:
+    metadata:
+      labels:
+        app: echo-agent
+    spec:
+      containers:
+        - name: echo
+          image: mendhak/http-https-echo:37
+          env:
+            - name: HTTP_PORT
+              value: "8080"
+          ports:
+            - name: http
+              containerPort: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: echo-agent
+  namespace: team-a
+  labels:
+    app: echo-agent
+spec:
+  selector:
+    app: echo-agent
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080

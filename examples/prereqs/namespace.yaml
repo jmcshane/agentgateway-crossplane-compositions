@@ -1,0 +1,6 @@
+# Team namespace for the example claims. The workshop Gateway
+# (agentgateway-proxy) accepts routes from all namespaces.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-a

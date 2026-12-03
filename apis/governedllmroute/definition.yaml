@@ -1,0 +1,106 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: governedllmroutes.agw.platform.example.com
+spec:
+  scope: Namespaced
+  group: agw.platform.example.com
+  names:
+    kind: GovernedLLMRoute
+    plural: governedllmroutes
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      additionalPrinterColumns:
+        - name: PATH
+          type: string
+          jsonPath: .spec.path
+        - name: PROVIDER
+          type: string
+          jsonPath: .spec.provider
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: >-
+            Expose an LLM provider through agentgateway behind JWT
+            authentication, with claim-based authorization and a per-user
+            input-token budget.
+          properties:
+            spec:
+              type: object
+              required: [path, credentialsSecretRef, jwt]
+              properties:
+                gateway:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                      default: agentgateway-proxy
+                    namespace:
+                      type: string
+                      default: agentgateway-system
+                path:
+                  type: string
+                  description: Path prefix, for example /openai.
+                  pattern: "^/"
+                timeout:
+                  type: string
+                  default: 120s
+                provider:
+                  type: string
+                  default: OpenAI
+                  description: AgentgatewayModel provider, for example OpenAI, Anthropic, Gemini.
+                models:
+                  type: array
+                  description: Model names clients may request. "*" allows any model.
+                  default: ["*"]
+                  minItems: 1
+                  items:
+                    type: string
+                credentialsSecretRef:
+                  type: object
+                  description: >-
+                    Secret in this namespace with an Authorization key, for
+                    example "Bearer sk-...". Create it outside Crossplane.
+                  required: [name]
+                  properties:
+                    name:
+                      type: string
+                jwt:
+                  type: object
+                  required: [issuer]
+                  x-kubernetes-validations:
+                    - rule: "has(self.jwksInline) != has(self.jwksUrl)"
+                      message: Set exactly one of jwksInline or jwksUrl.
+                  properties:
+                    issuer:
+                      type: string
+                    audiences:
+                      type: array
+                      items:
+                        type: string
+                    jwksInline:
+                      type: string
+                    jwksUrl:
+                      type: string
+                allow:
+                  type: array
+                  description: CEL expressions over the validated token; any true expression admits the request.
+                  items:
+                    type: string
+                tokenBudget:
+                  type: object
+                  description: Input-token limit for each distinct value of a JWT claim.
+                  required: [tokensPerUnit, unit]
+                  properties:
+                    tokensPerUnit:
+                      type: integer
+                      minimum: 1
+                    unit:
+                      type: string
+                      enum: [SECOND, MINUTE, HOUR, DAY]
+                    subjectClaim:
+                      type: string
+                      default: sub
+                      description: JWT claim that names the subject, for example sub or team.

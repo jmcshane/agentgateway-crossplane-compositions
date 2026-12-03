@@ -1,0 +1,18 @@
+# Same RateLimitedMCPServer API, pointed at a remote MCP server over TLS
+# (the Solo docs MCP server from labs/mcp/remote-mcp.md).
+apiVersion: agw.platform.example.com/v1alpha1
+kind: RateLimitedMCPServer
+metadata:
+  name: solo-docs
+  namespace: team-a
+spec:
+  path: /mcp/solo-docs
+  target:
+    remote:
+      host: search.solo.io
+      port: 443
+  subject:
+    header: x-client-id
+  limit:
+    requestsPerUnit: 100
+    unit: HOUR

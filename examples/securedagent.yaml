@@ -1,0 +1,25 @@
+# Expose the echo agent at /agents/support. Only tokens issued by solo.io
+# with team == "team-id" get through. The agent receives the caller's sub
+# and team claims as x-user-id and x-team headers.
+# The JWKS is the workshop's public test key (labs/security/jwt-auth-with-rbac.md).
+apiVersion: agw.platform.example.com/v1alpha1
+kind: SecuredAgent
+metadata:
+  name: support-agent
+  namespace: team-a
+spec:
+  path: /agents/support
+  stripPath: true
+  service:
+    name: echo-agent
+    port: 8080
+  jwt:
+    issuer: solo.io
+    jwksInline: '{"keys":[{"kty":"RSA","kid":"solo-public-key-001","n":"vlmc5pb-jYaOq75Y4r91AC2iuS9B0sm6sxzRm3oOG7nIt2F1hHd4AKll2jd6BZg437qvsLdREnbnVrr8kU0drmJNPHL-xbsTz_cQa95GuKb6AI6osAaUAEL3dPjuoqkGNRe1sAJyOi48qtcbV0kPWcwFmCV0-OiqliCms12jrd1PSI_LYiNc3GcutpxY6BiHkbxxNeIuWDxE-i_Obq8EhhGkwha1KVUvLHV-EwD4M_AY8BegGsX-sjoChXOxyueu_ReqWV227I-FTKwMnjwWW0BQkeI6g1w1WqADmtKZ2sLamwGUJgWt4ZgIyhQ-iQfeN1WN2iupTWa5JAsw--CQJw","e":"AQAB","use":"sig","alg":"RS256"}]}'
+  allow:
+    - 'jwt.org == "solo.io" && jwt.team == "team-id"'
+  forwardClaims:
+    - claim: sub
+      header: x-user-id
+    - claim: team
+      header: x-team

@@ -1,0 +1,27 @@
+# Expose the in-cluster "everything" MCP server at /mcp/everything.
+# Each value of the x-client-id header gets 30 MCP requests per minute.
+# Callers without the header share the "anonymous" counter.
+# The get-env tool is capped at 3 calls per minute across all callers.
+# The upstream server sees the resolved subject in x-agw-subject.
+apiVersion: agw.platform.example.com/v1alpha1
+kind: RateLimitedMCPServer
+metadata:
+  name: everything
+  namespace: team-a
+spec:
+  path: /mcp/everything
+  target:
+    inCluster:
+      serviceLabels:
+        app: mcp-server-everything
+  subject:
+    header: x-client-id
+    fallback: anonymous
+    forwardAs: x-agw-subject
+  limit:
+    requestsPerUnit: 30
+    unit: MINUTE
+  toolLimits:
+    - tool: get-env
+      requestsPerUnit: 3
+      unit: MINUTE

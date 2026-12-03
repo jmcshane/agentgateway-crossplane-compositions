@@ -1,0 +1,111 @@
+# SecuredAgent composes:
+#   HTTPRoute                      path on the gateway -> agent Service
+#   EnterpriseAgentgatewayPolicy   jwtAuthentication + authorization + claim forwarding,
+#                                  scoped to that HTTPRoute only
+# Source labs: labs/security/jwt-auth-with-rbac.md,
+#              labs/agent-harnesses/claude-code-auth0-pkce.md (route-scoped JWT)
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: securedagent
+spec:
+  compositeTypeRef:
+    apiVersion: agw.platform.example.com/v1alpha1
+    kind: SecuredAgent
+  mode: Pipeline
+  pipeline:
+    - step: render
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $spec := $xr.spec }}
+            {{- $name := $xr.metadata.name }}
+            {{- $ns := $xr.metadata.namespace }}
+            {{- $gw := $spec.gateway | default dict }}
+            {{- $jwt := $spec.jwt }}
+            ---
+            apiVersion: gateway.networking.k8s.io/v1
+            kind: HTTPRoute
+            metadata:
+              name: {{ $name }}
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: httproute
+                gotemplating.fn.crossplane.io/ready: "True"
+            spec:
+              parentRefs:
+                - name: {{ $gw.name | default "agentgateway-proxy" }}
+                  namespace: {{ $gw.namespace | default "agentgateway-system" }}
+              rules:
+                - matches:
+                    - path:
+                        type: PathPrefix
+                        value: {{ $spec.path | quote }}
+                  {{- if $spec.stripPath }}
+                  filters:
+                    - type: URLRewrite
+                      urlRewrite:
+                        path:
+                          type: ReplacePrefixMatch
+                          replacePrefixMatch: /
+                  {{- end }}
+                  backendRefs:
+                    - name: {{ $spec.service.name }}
+                      port: {{ $spec.service.port }}
+                  timeouts:
+                    request: {{ $spec.timeout | default "120s" | quote }}
+            ---
+            apiVersion: enterpriseagentgateway.solo.io/v1alpha1
+            kind: EnterpriseAgentgatewayPolicy
+            metadata:
+              name: {{ $name }}-jwt
+              namespace: {{ $ns }}
+              annotations:
+                gotemplating.fn.crossplane.io/composition-resource-name: jwt-policy
+                gotemplating.fn.crossplane.io/ready: "True"
+            spec:
+              targetRefs:
+                - group: gateway.networking.k8s.io
+                  kind: HTTPRoute
+                  name: {{ $name }}
+              traffic:
+                jwtAuthentication:
+                  mode: {{ $jwt.mode | default "Strict" }}
+                  {{- if $jwt.preserveToken }}
+                  preserveToken: true
+                  {{- end }}
+                  providers:
+                    - issuer: {{ $jwt.issuer | quote }}
+                      {{- with $jwt.audiences }}
+                      audiences:
+                        {{- toYaml . | nindent 24 }}
+                      {{- end }}
+                      jwks:
+                        {{- if $jwt.jwksInline }}
+                        inline: {{ $jwt.jwksInline | toJson }}
+                        {{- else }}
+                        remote:
+                          url: {{ $jwt.jwksUrl | quote }}
+                        {{- end }}
+                {{- with $spec.allow }}
+                authorization:
+                  action: Allow
+                  policy:
+                    matchExpressions:
+                      {{- toYaml . | nindent 22 }}
+                {{- end }}
+                {{- with $spec.forwardClaims }}
+                transformation:
+                  request:
+                    set:
+                      {{- range . }}
+                      - name: {{ .header | quote }}
+                        value: {{ printf "jwt['%s']" .claim | quote }}
+                      {{- end }}
+                {{- end }}
